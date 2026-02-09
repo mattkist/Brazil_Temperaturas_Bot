@@ -1,0 +1,467 @@
+{
+  "name": "BrazilTemperaturas",
+  "nodes": [
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ \n  {\n    queue:{\n      from: $json.message.from.id,\n      msg: {\n        date: $now.toISO(),\n        content: $json.message.text\n      }\n    }\n  }\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        16,
+        96
+      ],
+      "id": "6a144ec2-59d6-4313-a646-8ecd09feecdb",
+      "name": "Qeue"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Acessa o conteúdo enviado pelo usuário\nconst inputContent = $json.queue.msg.content;\n\n// 1. Remove acentos (Normalização Unicode)\n// 2. Remove caracteres especiais (mantém apenas letras, números e vírgulas)\n// 3. Coloca tudo em minúsculas\n// 4. Remove espaços extras no início e fim\nconst sanitizedCity = inputContent\n  .normalize(\"NFD\")               // Decompõe caracteres acentuados\n  .replace(/[\\u0300-\\u036f]/g, \"\") // Remove os acentos\n  .replace(/[^a-zA-Z0-9,\\s]/g, \"\")  // Remove símbolos estranhos\n  .toLowerCase()                  // Tudo para minúsculo\n  .replace(/\\s*,\\s*/g, \",\"); // Remove espaços APENAS ao redor da vírgula\n\n// Retorna o resultado para o próximo nó (HTTP Request)\nreturn [\n  {\n    json: {\n      ...items[0].json, // Mantém os dados anteriores (from, date, etc)\n      queue: {\n        ...items[0].json.queue,\n        formatted_city: sanitizedCity // Nova propriedade limpa\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        96
+      ],
+      "id": "1f03b6e0-3a92-4a3d-ade2-855eab286c51",
+      "name": "NormalizeData"
+    },
+    {
+      "parameters": {
+        "url": "https://api.openweathermap.org/data/2.5/weather",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.queue.formatted_city }},br"
+            },
+            {
+              "name": "units",
+              "value": "metric"
+            },
+            {
+              "name": "appid",
+              "value": "OPENWEATHER_API_KEY"
+            },
+            {
+              "name": "lang",
+              "value": "pt_br"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        464,
+        96
+      ],
+      "id": "39780b40-6f21-409a-ad81-e00b78d0f886",
+      "name": "HTTP Request",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "170a4ea8-d2bd-4f98-8c4d-ed539397090b",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": "={{200}}",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        688,
+        96
+      ],
+      "id": "7dd0b2f3-b6e5-4b50-a580-b37595d026be",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "// O segredo está em acessar o .body se o nó HTTP retornar a resposta completa\nconst weatherData = $input.first().json.body; \n\nreturn [\n  {\n    json: {\n      cidade: weatherData.name,\n      temperatura: Math.round(weatherData.main.temp),\n      sensacao: Math.round(weatherData.main.feels_like),\n      descricao: weatherData.weather[0].description,\n      umidade: weatherData.main.humidity,\n      status: \"sucesso\"\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        0
+      ],
+      "id": "9b02558d-fae7-4526-bcf2-6dbe2080a5eb",
+      "name": "LLM_Sanitization"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Você é um assistente meteorológico amigável e descontraído. Receba os dados de clima em JSON e escreva uma mensagem curta (máximo 2 linhas) para o Telegram. Use emojis brasileiros."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        1136,
+        0
+      ],
+      "id": "ceb5d8d4-aa04-42a4-b279-db014f19a6c5",
+      "name": "Basic LLM Chain",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "={{ `🌤️ A temperatura em ${$('LLM_Sanitization').item.json.cidade} é de ${$('LLM_Sanitization').item.json.temperatura}°C com ${$('LLM_Sanitization').item.json.descricao}.` }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1488,
+        96
+      ],
+      "id": "ce964366-2b83-49ff-be5f-17cc9fd51070",
+      "name": "Mensagem Deterministica caso IA Falhe",
+      "webhookId": "bb0e9264-aade-467a-b8e1-ace8980aaef0",
+      "credentials": {
+        "telegramApi": {
+          "id": "jz0qgmPcu0AuzRvs",
+          "name": "BrazilTemperaturasBOT Telegram"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1488,
+        -96
+      ],
+      "id": "d3a60edf-36ac-466d-a5e8-d56e7f2840c5",
+      "name": "Mensagem da IA",
+      "webhookId": "bb0e9264-aade-467a-b8e1-ace8980aaef0",
+      "credentials": {
+        "telegramApi": {
+          "id": "jz0qgmPcu0AuzRvs",
+          "name": "BrazilTemperaturasBOT Telegram"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1216,
+        224
+      ],
+      "id": "50e5b6e8-a1e5-4587-9f3f-05e9562fca21",
+      "name": "GEMINI com TEMPERATURA BAIXA",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "wsy0pVuLzr4ATWQU",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "❌ Cidade não encontrada. Por favor, verifique o nome e tente novamente (Ex: São Paulo, SP).",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        912,
+        192
+      ],
+      "id": "ee0c8acc-cd18-4acb-ae2f-dfe2d927098e",
+      "name": "Error Message",
+      "webhookId": "bb0e9264-aade-467a-b8e1-ace8980aaef0",
+      "credentials": {
+        "telegramApi": {
+          "id": "jz0qgmPcu0AuzRvs",
+          "name": "BrazilTemperaturasBOT Telegram"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "Este nodo fará a chamada o OpenWeather\n- !Verificar a APPID!\n\nMesmo dando erro ele continuará, porém para o nodo \"ERROR MESSAGE\"",
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        416,
+        -80
+      ],
+      "id": "edb240aa-f00e-4b03-a7fe-eb8754b07ef5",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "Em NormalizeData estamos tratando/sanitizando a cidade informada na mensagem digitada pelo usuário.\n",
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        176,
+        240
+      ],
+      "id": "579b734c-41d4-44f4-a4ac-1ad2dbe9a916",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## Fallback deterministico\nCaso qualquer erro ocorra no processo da LLM, o usuário receberá a informação, porém sempre no mesmo formato.\nComo testar?\nDesative o nodo do MODEL GEMINI",
+        "height": 208,
+        "width": 272,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1376,
+        304
+      ],
+      "id": "626af019-ae14-4e5e-8944-bb846846ff78",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## LLM para um contato mais dinâmico com o usuário\nA IA apenas gerará uma mensagem curta para informar a temperatura para o usuário, usando para isso outras informações também fornecidas pela OpenWeather.\nObjetivo: Dinamicidade na iteração com o BOT",
+        "height": 256,
+        "width": 304,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1088,
+        -272
+      ],
+      "id": "348b51ec-2331-49ba-8cfa-9481223b36dd",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "Se a API trouxe resposta: antes de criar uma resposta dinâmica com o auxilio do Gemini, faremos uma sanitização para que a IA trabalhe apenas com os dados pertinentes (economia de token + direcionamento de informação)",
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        816,
+        -160
+      ],
+      "id": "1f3269d7-e3e0-4f69-9d51-fb9c30fac0bd",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "Como solicitado no enunciado do trabalho. Temos este nodo SET chamado Queue",
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -64,
+        240
+      ],
+      "id": "7bf2a734-f40c-488e-bc1a-1b498bbcef74",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -208,
+        96
+      ],
+      "id": "c3399dbf-3373-4560-890a-2331fd865f2c",
+      "name": "Telegram Trigger",
+      "webhookId": "d7ea89bd-d526-440c-9694-8ab78e9c3b3e",
+      "credentials": {
+        "telegramApi": {
+          "id": "jz0qgmPcu0AuzRvs",
+          "name": "BrazilTemperaturasBOT Telegram"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Qeue": {
+      "main": [
+        [
+          {
+            "node": "NormalizeData",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NormalizeData": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "LLM_Sanitization",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM_Sanitization": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Mensagem da IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mensagem Deterministica caso IA Falhe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GEMINI com TEMPERATURA BAIXA": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Qeue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "82294b93-a065-4748-ba93-6c2a198dea1f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7b9aa171b14242b9606ae8a78c80997e8606678e3b8e440a23de3728e3221a90"
+  },
+  "id": "jiZgCKpAdqsAPuvn",
+  "tags": [
+    {
+      "updatedAt": "2025-10-16T12:18:37.589Z",
+      "createdAt": "2025-10-16T12:18:37.589Z",
+      "id": "ZSKlxQGU7JyddH6V",
+      "name": "study"
+    }
+  ]
+}
