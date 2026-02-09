@@ -1,5 +1,6 @@
 🌤️ Brazil Temperaturas Bot
 n8n Workflow (Gemini Powered)
+
 Este projeto consiste em uma automação avançada desenvolvida no n8n que integra o Telegram, a API do OpenWeather e a inteligência artificial Google Gemini. O bot processa solicitações de clima e utiliza IA para gerar respostas naturais, amigáveis e precisas.
 
 🚀 Funcionalidades
